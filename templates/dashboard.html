@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CycleCare – Dashboard</title>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css" />
+  <!-- FullCalendar CSS -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/fullcalendar@5.11.5/main.min.css" />
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}" />
+</head>
+<body>
+  <div class="app-wrapper">
+    <!-- ========== TOP NAVIGATION BAR ========== -->
+    <nav class="navbar">
+      <div class="nav-brand">
+        <h1><i class="fas fa-droplet"></i> CycleCare</h1>
+      </div>
+      <ul class="nav-links" id="navLinks">
+        <li class="nav-item active" data-page="dashboard"><i class="fas fa-home"></i> Dashboard</li>
+        <li class="nav-item" data-page="log"><i class="fas fa-pen"></i> Log</li>
+        <li class="nav-item" data-page="history"><i class="fas fa-history"></i> History</li>
+        <li class="nav-item" data-page="actions"><i class="fas fa-heart"></i> Actions</li>
+        <li class="nav-item" data-page="learn"><i class="fas fa-book"></i> Learn</li>
+      </ul>
+      <div class="nav-user">
+        <span>👋 {{ user.name }}</span>
+        <button class="btn-logout" onclick="window.location.href='/logout'">Logout</button>
+      </div>
+    </nav>
+
+    <!-- ========== PAGES CONTAINER ========== -->
+    <div class="pages-container">
+
+      <!-- ===== DASHBOARD PAGE ===== -->
+      <div id="page-dashboard" class="page active">
+        <div class="page-header">
+          <h2><i class="fas fa-chart-line"></i> Your Cycle Overview</h2>
+          <p>Here’s where you are in your cycle right now.</p>
+        </div>
+
+        <!-- Prediction Cards -->
+        <div class="prediction-grid" id="predictionGrid">
+          <div class="prediction-card"><span class="icon">📅</span><span class="label">Cycle Day</span><span class="value" id="dashCycleDay">--</span><span class="hint">Day 1 = period start</span></div>
+          <div class="prediction-card"><span class="icon">🩸</span><span class="label">Next Period</span><span class="value" id="dashNextPeriod">--</span><span class="hint">Estimated start</span></div>
+          <div class="prediction-card"><span class="icon">🥚</span><span class="label">Ovulation Day</span><span class="value" id="dashOvulation">--</span><span class="hint">Most fertile day</span></div>
+          <div class="prediction-card"><span class="icon">💕</span><span class="label">Fertile Window</span><span class="value" id="dashFertileWindow">--</span><span class="hint">5 days before + ovulation</span></div>
+        </div>
+
+        <!-- Cycle Progress -->
+        <div class="cycle-progress">
+          <div class="phase-labels">
+            <span>🩸 Period</span>
+            <span>🌱 Follicular</span>
+            <span>🥚 Ovulation</span>
+            <span>🌙 Luteal</span>
+          </div>
+          <div class="progress-track"><div class="progress-fill" id="cycleProgressFill" style="width: 0%;"></div></div>
+          <div class="progress-meta">Day <span id="dashCycleDayProgress">--</span> of <span id="dashTotalDays">28</span></div>
+        </div>
+
+        <!-- Calendar -->
+        <div class="card" style="margin-top:24px;">
+          <h3><i class="fas fa-calendar-alt"></i> Your Calendar</h3>
+          <div id="calendar"></div>
+        </div>
+
+        <!-- Quick Log (for period start) -->
+        <div class="card" style="margin-top:24px;">
+          <h3><i class="fas fa-plus-circle"></i> Quick Log</h3>
+          <p style="color:#B388D4;">Log the start of your period right now.</p>
+          <form id="quickLogForm">
+            <div class="form-group">
+              <label>Start Date</label>
+              <input type="date" id="quickPeriodStart" required />
+            </div>
+            <div class="form-group">
+              <label>End Date (optional)</label>
+              <input type="date" id="quickPeriodEnd" />
+            </div>
+            <button type="submit" class="btn-primary">Log Period</button>
+          </form>
+        </div>
+      </div>
+
+      <!-- ===== LOG PAGE ===== -->
+      <div id="page-log" class="page">
+        <div class="page-header">
+          <h2><i class="fas fa-pen"></i> Log Period & Symptoms</h2>
+          <p>Record your period details and daily symptoms.</p>
+        </div>
+        <div class="card">
+          <h3>🩸 Period Log</h3>
+          <form id="logPeriodForm">
+            <div class="form-group"><label>Start Date</label><input type="date" id="logPeriodStart" required /></div>
+            <div class="form-group"><label>End Date (optional)</label><input type="date" id="logPeriodEnd" /></div>
+            <button type="submit" class="btn-primary">Log Period</button>
+          </form>
+        </div>
+        <div class="card">
+          <h3>📝 Symptoms</h3>
+          <form id="symptomForm">
+            <div class="form-group"><label>Date</label><input type="date" id="symptomDate" required /></div>
+            <div class="form-row">
+              <div class="form-group"><label>Mood (1-5)</label><input type="number" id="symptomMood" min="1" max="5" value="3" /><small>1=Bad, 5=Great</small></div>
+              <div class="form-group"><label>Flow</label>
+                <select id="symptomFlow"><option value="light">Light</option><option value="medium" selected>Medium</option><option value="heavy">Heavy</option></select>
+              </div>
+            </div>
+            <div class="form-row">
+              <div class="form-group"><label>Cramps (1-5)</label><input type="number" id="symptomCramps" min="1" max="5" value="1" /></div>
+              <div class="form-group"><label>Headache (1-5)</label><input type="number" id="symptomHeadache" min="1" max="5" value="1" /></div>
+            </div>
+            <div class="form-row">
+              <div class="form-group"><label>Bloating (1-5)</label><input type="number" id="symptomBloating" min="1" max="5" value="1" /></div>
+              <div class="form-group"><label>Fatigue (1-5)</label><input type="number" id="symptomFatigue" min="1" max="5" value="1" /></div>
+            </div>
+            <div class="form-group"><label>Notes</label><textarea id="symptomNotes" rows="2"></textarea></div>
+            <button type="submit" class="btn-primary">Log Symptoms</button>
+          </form>
+        </div>
+      </div>
+
+      <!-- ===== HISTORY PAGE ===== -->
+      <div id="page-history" class="page">
+        <div class="page-header">
+          <h2><i class="fas fa-history"></i> Period History & Symptoms</h2>
+          <p>All your past cycles with symptom details.</p>
+        </div>
+        <div id="historyContainer"></div>
+      </div>
+
+      <!-- ===== ACTIONS PAGE ===== -->
+      <div id="page-actions" class="page">
+        <div class="page-header">
+          <h2><i class="fas fa-heart"></i> Actions & Remedies</h2>
+          <p>What to do when period pain strikes.</p>
+        </div>
+        <div id="actionsContainer"></div>
+      </div>
+
+      <!-- ===== LEARN PAGE ===== -->
+      <div id="page-learn" class="page">
+        <div class="page-header">
+          <h2><i class="fas fa-book"></i> Learn About Your Body</h2>
+          <p>Detailed information to understand your cycle, calculate safe days, and more.</p>
+        </div>
+        <div id="learnContainer"></div>
+      </div>
+
+    </div><!-- end pages-container -->
+
+  </div><!-- end app-wrapper -->
+
+  <!-- ========== AUTO-PROMPT MODAL ========== -->
+  <div id="autoPromptModal" class="modal" style="display:none;">
+    <div class="modal-content">
+      <span class="modal-close" id="modalClose">&times;</span>
+      <h3>🌸 Period is coming soon!</h3>
+      <p id="modalMessage">Your next period is predicted in the next few days. Please log your symptoms to help us track your cycle better.</p>
+      <button class="btn-primary" id="modalGoToLog">Go to Log</button>
+      <button class="btn-secondary" id="modalDismiss">Dismiss</button>
+    </div>
+  </div>
+
+  <!-- ========== SCRIPTS ========== -->
+  <script src="https://cdn.jsdelivr.net/npm/fullcalendar@5.11.5/main.min.js"></script>
+  <script src="{{ url_for('static', filename='js/script.js') }}"></script>
+</body>
+</html>
