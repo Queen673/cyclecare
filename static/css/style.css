@@ -886,3 +886,81 @@ body {
     color: #D4AF37;
     text-decoration: underline;
 }
+/* ---------- CALENDAR DAY COLORS ---------- */
+.period-day .fc-daygrid-day-frame {
+    background-color: #FF4444 !important;
+    color: #FFFFFF !important;
+    border-radius: 8px;
+}
+.period-day .fc-daygrid-day-number {
+    color: #FFFFFF !important;
+}
+
+.fertile-day .fc-daygrid-day-frame {
+    background-color: #9c6cc2 !important;
+    color: #0A0A0A !important;
+    border-radius: 8px;
+}
+.fertile-day .fc-daygrid-day-number {
+    color: #0A0A0A !important;
+}
+
+.ovulation-day .fc-daygrid-day-frame {
+    background-color: #D4AF37 !important;
+    color: #0A0A0A !important;
+    border-radius: 8px;
+}
+.ovulation-day .fc-daygrid-day-number {
+    color: #0A0A0A !important;
+}
+
+.safe-day .fc-daygrid-day-frame {
+    background-color: #6B2F8A !important;
+    color: #FFFFFF !important;
+    border-radius: 8px;
+}
+.safe-day .fc-daygrid-day-number {
+    color: #FFFFFF !important;
+}
+
+/* Keep event titles visible */
+.fc-daygrid-day .fc-daygrid-day-top {
+    position: relative;
+    z-index: 2;
+}
+
+#page-conceive { border-top-color: #FF8A80; }
+#page-conceive .page-header h2 { color: #FF8A80; }
+
+/* Conceive page accent */
+#page-conceive { border-top-color: #FF8A80; }
+#page-conceive .page-header h2 { color: #FF8A80; }
+
+/* Forms inside cards */
+.form-control {
+    background: #0A0A0A;
+    border: 1px solid #4A1A6B;
+    border-radius: 8px;
+    color: #E8D4F0;
+    padding: 8px 12px;
+    width: 100%;
+}
+.form-control:focus {
+    border-color: #D4AF37;
+    outline: none;
+}
+
+/* History lists */
+.history-list {
+    list-style: none;
+    padding: 0;
+}
+.history-list li {
+    background: #0A0A0A;
+    padding: 6px 12px;
+    margin-bottom: 4px;
+    border-radius: 6px;
+    border-left: 3px solid #6B2F8A;
+    color: #D4B8E0;
+    font-size: 13px;
+}

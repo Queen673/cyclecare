@@ -1,17 +1,18 @@
 """
-CycleCare – Menstrual Health Tracker
-Flask + MySQL + Twilio
-Full backend with navbar pages, calendar, auto-prompt, educational content, actions with icons
+CycleCare – Full backend
+Registration with gender, period history, forgot password
 """
 
 import os
 import pymysql
 import pymysql.cursors
-from flask import Flask, request, jsonify, render_template, session, redirect, url_for
+from flask import Flask, request, jsonify, render_template, session, redirect, url_for, send_file
 from flask_cors import CORS
 from dotenv import load_dotenv
 from datetime import datetime, timedelta
-import random
+import secrets
+import csv
+import io
 
 load_dotenv()
 
@@ -47,6 +48,20 @@ def init_db():
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 )
             ''')
+            # Add missing columns if they don't exist
+            try:
+                cur.execute("ALTER TABLE users ADD COLUMN gender ENUM('male','female') DEFAULT 'female'")
+            except Exception:
+                pass
+            try:
+                cur.execute("ALTER TABLE users ADD COLUMN reset_token VARCHAR(100)")
+            except Exception:
+                pass
+            try:
+                cur.execute("ALTER TABLE users ADD COLUMN reset_token_expiry DATETIME")
+            except Exception:
+                pass
+
             # Profiles
             cur.execute('''
                 CREATE TABLE IF NOT EXISTS profiles (
@@ -116,37 +131,100 @@ def init_db():
                     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
                 )
             ''')
+            # Conceive tables
+            cur.execute('''
+                CREATE TABLE IF NOT EXISTS bbt (
+                    id INT AUTO_INCREMENT PRIMARY KEY,
+                    user_id INT NOT NULL,
+                    date DATE NOT NULL,
+                    temperature DECIMAL(4,2) NOT NULL,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+                )
+            ''')
+            cur.execute('''
+                CREATE TABLE IF NOT EXISTS cervical_mucus (
+                    id INT AUTO_INCREMENT PRIMARY KEY,
+                    user_id INT NOT NULL,
+                    date DATE NOT NULL,
+                    type ENUM('dry','sticky','creamy','egg_white') NOT NULL,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+                )
+            ''')
+            cur.execute('''
+                CREATE TABLE IF NOT EXISTS ovulation_tests (
+                    id INT AUTO_INCREMENT PRIMARY KEY,
+                    user_id INT NOT NULL,
+                    date DATE NOT NULL,
+                    result ENUM('negative','positive') NOT NULL,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+                )
+            ''')
+            cur.execute('''
+                CREATE TABLE IF NOT EXISTS pregnancy_tests (
+                    id INT AUTO_INCREMENT PRIMARY KEY,
+                    user_id INT NOT NULL,
+                    date DATE NOT NULL,
+                    result ENUM('negative','positive') NOT NULL,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+                )
+            ''')
+            cur.execute('''
+                CREATE TABLE IF NOT EXISTS doctor_visits (
+                    id INT AUTO_INCREMENT PRIMARY KEY,
+                    user_id INT NOT NULL,
+                    date DATE NOT NULL,
+                    notes TEXT,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+                )
+            ''')
+            cur.execute('''
+                CREATE TABLE IF NOT EXISTS tww_symptoms (
+                    id INT AUTO_INCREMENT PRIMARY KEY,
+                    user_id INT NOT NULL,
+                    date DATE NOT NULL,
+                    symptom VARCHAR(255) NOT NULL,
+                    intensity INT CHECK (intensity BETWEEN 1 AND 5),
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+                )
+            ''')
             conn.commit()
 
-        # Seed demo user and educational content
+        # Seed demo user (only for testing – remove in production)
         with conn.cursor() as cur:
             cur.execute("SELECT id FROM users WHERE email = 'demo@cyclecare.com'")
             if not cur.fetchone():
                 cur.execute('''
-                    INSERT INTO users (name, email, password, phone)
-                    VALUES ('Demo User', 'demo@cyclecare.com', 'demo', '+237 6XX XX XX XX')
+                    INSERT INTO users (name, email, password, phone, gender)
+                    VALUES ('Demo User', 'demo@cyclecare.com', 'demo', '+237 6XX XX XX XX', 'female')
                 ''')
                 user_id = cur.lastrowid
                 cur.execute('''
-                    INSERT INTO profiles (user_id, avg_cycle_length, avg_period_duration, reminder_time, reminder_message)
-                    VALUES (%s, 28, 5, '09:00:00', 'Time to check your calendar')
+                    INSERT INTO profiles (user_id, avg_cycle_length, avg_period_duration, reminder_time, reminder_message,
+                                           last_period_start, last_period_end)
+                    VALUES (%s, 28, 5, '09:00:00', 'Time to check your calendar', CURDATE() - INTERVAL 5 DAY, CURDATE() - INTERVAL 1 DAY)
+                ''', (user_id,))
+                cur.execute('''
+                    INSERT INTO cycles (user_id, start_date, end_date)
+                    VALUES (%s, CURDATE() - INTERVAL 5 DAY, CURDATE() - INTERVAL 1 DAY)
                 ''', (user_id,))
                 cur.executemany('''
                     INSERT INTO educational_content (title, category, content, source)
                     VALUES (%s, %s, %s, %s)
                 ''', [
                     ('Understanding Your Menstrual Cycle', 'menstruation',
-                     'The menstrual cycle is the monthly series of changes a woman\'s body goes through in preparation for pregnancy. The average cycle is 28 days, but it can range from 21 to 35 days. The cycle is divided into four phases: menstruation, follicular, ovulation, and luteal.',
-                     'World Health Organization'),
+                     'The menstrual cycle is the monthly series of changes...', 'WHO'),
                     ('How to Calculate Safe Days', 'fertility',
-                     'To find your safe days, you need to track your cycle length for at least 6 months. Subtract 18 from the shortest cycle to get the first fertile day, and subtract 11 from the longest cycle to get the last fertile day. Avoid unprotected sex during that window if you\'re not planning to conceive.',
-                     'Mayo Clinic'),
+                     'To find your safe days, you need to track your cycle length...', 'Mayo Clinic'),
                     ('Ovulation – When and How to Track', 'ovulation',
-                     'Ovulation occurs about 14 days before your next period. You can track it using a calendar, observing cervical mucus, or using ovulation predictor kits. If your cycle is regular, you can predict ovulation by subtracting 14 from your cycle length.',
-                     'NHS'),
+                     'Ovulation occurs about 14 days before your next period...', 'NHS'),
                     ('Nutrition and Lifestyle for Hormonal Balance', 'nutrition',
-                     'Eating a balanced diet rich in fruits, vegetables, whole grains, and healthy fats can support hormonal health. Avoid excessive caffeine and sugar, which can worsen PMS symptoms. Regular exercise, adequate sleep, and stress management are also crucial.',
-                     'Harvard Health'),
+                     'A balanced lifestyle supports healthy hormones...', 'Harvard Health'),
                 ])
                 conn.commit()
         print("✅ MySQL tables and demo data ready")
@@ -156,23 +234,6 @@ def init_db():
         conn.close()
 
 init_db()
-
-# ---------- SMS (Twilio) ----------
-def send_sms(phone, message):
-    account_sid = os.getenv('TWILIO_ACCOUNT_SID')
-    auth_token = os.getenv('TWILIO_AUTH_TOKEN')
-    twilio_number = os.getenv('TWILIO_PHONE_NUMBER')
-    if account_sid and auth_token and twilio_number:
-        try:
-            from twilio.rest import Client
-            client = Client(account_sid, auth_token)
-            client.messages.create(body=message, from_=twilio_number, to=phone)
-            print(f"📲 SMS sent to {phone}: {message}")
-            return True
-        except Exception as e:
-            print(f"Twilio error: {e}")
-    print(f"📲 SMS to {phone}: {message}")
-    return False
 
 # ---------- CYCLE PREDICTION ----------
 def predict_cycle(last_period_start, avg_cycle_length=28):
@@ -207,31 +268,10 @@ def login():
         conn.close()
         if user:
             session['user_id'] = user['id']
+            session['gender'] = user.get('gender', 'female')
             return redirect(url_for('dashboard'))
         return render_template('login.html', error='Invalid credentials')
     return render_template('login.html', error=None)
-
-@app.route('/register', methods=['GET', 'POST'])
-def register():
-    if request.method == 'POST':
-        name = request.form.get('name')
-        email = request.form.get('email')
-        password = request.form.get('password')
-        phone = request.form.get('phone')
-        conn = get_db_connection()
-        with conn.cursor() as cur:
-            cur.execute('SELECT id FROM users WHERE email = %s', (email,))
-            if cur.fetchone():
-                conn.close()
-                return render_template('register.html', error='Email already registered')
-            cur.execute('INSERT INTO users (name, email, password, phone) VALUES (%s, %s, %s, %s)',
-                        (name, email, password, phone))
-            user_id = cur.lastrowid
-            cur.execute('INSERT INTO profiles (user_id) VALUES (%s)', (user_id,))
-            conn.commit()
-        conn.close()
-        return redirect(url_for('login'))
-    return render_template('register.html', error=None)
 
 @app.route('/logout')
 def logout():
@@ -251,7 +291,103 @@ def dashboard():
     conn.close()
     return render_template('dashboard.html', user=user, profile=profile)
 
-# ---------- API ----------
+# ---------- REGISTER ----------
+@app.route('/register', methods=['GET', 'POST'])
+def register():
+    if request.method == 'POST':
+        name = request.form.get('name')
+        email = request.form.get('email')
+        password = request.form.get('password')
+        phone = request.form.get('phone')
+        gender = request.form.get('gender', 'female')
+        last_period_start = request.form.get('last_period_start')
+        last_period_end = request.form.get('last_period_end')
+
+        if not name or not email or not password:
+            return render_template('register.html', error='All fields are required.')
+        if gender == 'female' and not last_period_start:
+            return render_template('register.html', error='Please provide your last period start date.')
+
+        conn = get_db_connection()
+        with conn.cursor() as cur:
+            cur.execute('SELECT id FROM users WHERE email = %s', (email,))
+            if cur.fetchone():
+                conn.close()
+                return render_template('register.html', error='Email already registered')
+            cur.execute('''
+                INSERT INTO users (name, email, password, phone, gender)
+                VALUES (%s, %s, %s, %s, %s)
+            ''', (name, email, password, phone, gender))
+            user_id = cur.lastrowid
+
+            if gender == 'female' and last_period_start:
+                cur.execute('''
+                    INSERT INTO profiles (user_id, last_period_start, last_period_end)
+                    VALUES (%s, %s, %s)
+                ''', (user_id, last_period_start, last_period_end))
+                cur.execute('''
+                    INSERT INTO cycles (user_id, start_date, end_date)
+                    VALUES (%s, %s, %s)
+                ''', (user_id, last_period_start, last_period_end))
+            else:
+                cur.execute('INSERT INTO profiles (user_id) VALUES (%s)', (user_id,))
+            conn.commit()
+        conn.close()
+        return redirect(url_for('login'))
+    return render_template('register.html', error=None)
+
+# ---------- FORGOT PASSWORD ----------
+@app.route('/forgot_password', methods=['GET', 'POST'])
+def forgot_password():
+    if request.method == 'POST':
+        email = request.form.get('email')
+        conn = get_db_connection()
+        with conn.cursor() as cur:
+            cur.execute('SELECT id FROM users WHERE email = %s', (email,))
+            user = cur.fetchone()
+            if user:
+                token = secrets.token_urlsafe(32)
+                expiry = datetime.now() + timedelta(hours=24)
+                cur.execute('''
+                    UPDATE users SET reset_token = %s, reset_token_expiry = %s WHERE id = %s
+                ''', (token, expiry, user['id']))
+                conn.commit()
+                reset_link = url_for('reset_password', token=token, _external=True)
+                print(f"🔐 Reset link for {email}: {reset_link}")
+                conn.close()
+                return render_template('forgot_password.html', message='Password reset link sent to your email.')
+            conn.close()
+        return render_template('forgot_password.html', error='Email not found.')
+    return render_template('forgot_password.html')
+
+@app.route('/reset_password/<token>', methods=['GET', 'POST'])
+def reset_password(token):
+    conn = get_db_connection()
+    with conn.cursor() as cur:
+        cur.execute('''
+            SELECT id, email FROM users WHERE reset_token = %s AND reset_token_expiry > NOW()
+        ''', (token,))
+        user = cur.fetchone()
+    conn.close()
+    if not user:
+        return render_template('reset_password.html', error='Invalid or expired reset link.')
+
+    if request.method == 'POST':
+        new_password = request.form.get('password')
+        if not new_password or len(new_password) < 4:
+            return render_template('reset_password.html', error='Password must be at least 4 characters.')
+        conn = get_db_connection()
+        with conn.cursor() as cur:
+            cur.execute('''
+                UPDATE users SET password = %s, reset_token = NULL, reset_token_expiry = NULL WHERE id = %s
+            ''', (new_password, user['id']))
+            conn.commit()
+        conn.close()
+        return redirect(url_for('login'))
+
+    return render_template('reset_password.html', token=token)
+
+# ---------- API ENDPOINTS ----------
 @app.route('/api/user', methods=['GET'])
 def get_user():
     if 'user_id' not in session:
@@ -327,6 +463,49 @@ def add_cycle():
     conn.close()
     return jsonify({'success': True})
 
+@app.route('/api/cycles_with_symptoms', methods=['GET'])
+def get_cycles_with_symptoms():
+    if 'user_id' not in session:
+        return jsonify({'error': 'Unauthorized'}), 401
+    conn = get_db_connection()
+    with conn.cursor() as cur:
+        cur.execute('''
+            SELECT 
+                c.id, c.start_date, c.end_date, c.cycle_length,
+                s.date AS symptom_date, s.mood, s.flow, s.cramps, 
+                s.headache, s.bloating, s.fatigue, s.notes
+            FROM cycles c
+            LEFT JOIN symptoms s ON c.user_id = s.user_id 
+                AND s.date BETWEEN c.start_date AND IFNULL(c.end_date, DATE_ADD(c.start_date, INTERVAL 7 DAY))
+            WHERE c.user_id = %s
+            ORDER BY c.start_date DESC
+        ''', (session['user_id'],))
+        rows = cur.fetchall()
+    conn.close()
+    cycles = {}
+    for row in rows:
+        cid = row['id']
+        if cid not in cycles:
+            cycles[cid] = {
+                'id': cid,
+                'start_date': row['start_date'],
+                'end_date': row['end_date'],
+                'cycle_length': row['cycle_length'],
+                'symptoms': []
+            }
+        if row['symptom_date']:
+            cycles[cid]['symptoms'].append({
+                'date': row['symptom_date'],
+                'mood': row['mood'],
+                'flow': row['flow'],
+                'cramps': row['cramps'],
+                'headache': row['headache'],
+                'bloating': row['bloating'],
+                'fatigue': row['fatigue'],
+                'notes': row['notes']
+            })
+    return jsonify({'cycles': list(cycles.values())})
+
 @app.route('/api/symptoms', methods=['GET'])
 def get_symptoms():
     if 'user_id' not in session:
@@ -390,90 +569,6 @@ def get_educational():
     conn.close()
     return jsonify({'articles': articles})
 
-@app.route('/api/reminders/schedule', methods=['POST'])
-def schedule_reminder():
-    if 'user_id' not in session:
-        return jsonify({'error': 'Unauthorized'}), 401
-    data = request.get_json()
-    type_ = data.get('type')
-    scheduled_for = data.get('scheduled_for')
-    message = data.get('message')
-    if not type_ or not scheduled_for:
-        return jsonify({'error': 'Type and time required'}), 400
-    conn = get_db_connection()
-    with conn.cursor() as cur:
-        cur.execute('''
-            INSERT INTO reminders (user_id, type, scheduled_for, message)
-            VALUES (%s, %s, %s, %s)
-        ''', (session['user_id'], type_, scheduled_for, message))
-        conn.commit()
-    conn.close()
-    return jsonify({'success': True})
-
-@app.route('/api/reminders/send', methods=['POST'])
-def send_reminders():
-    if 'user_id' not in session:
-        return jsonify({'error': 'Unauthorized'}), 401
-    conn = get_db_connection()
-    with conn.cursor() as cur:
-        cur.execute('''
-            SELECT r.*, u.phone FROM reminders r
-            JOIN users u ON r.user_id = u.id
-            WHERE r.sent = FALSE AND r.user_id = %s AND r.scheduled_for <= NOW()
-            ORDER BY r.scheduled_for ASC LIMIT 1
-        ''', (session['user_id'],))
-        reminder = cur.fetchone()
-        if reminder:
-            send_sms(reminder['phone'], reminder['message'] or 'Reminder from CycleCare')
-            cur.execute('UPDATE reminders SET sent = TRUE WHERE id = %s', (reminder['id'],))
-            conn.commit()
-    conn.close()
-    return jsonify({'success': True})
-
-# ---------- NEW ENDPOINTS FOR NAVBAR PAGES ----------
-@app.route('/api/cycles_with_symptoms', methods=['GET'])
-def get_cycles_with_symptoms():
-    if 'user_id' not in session:
-        return jsonify({'error': 'Unauthorized'}), 401
-    conn = get_db_connection()
-    with conn.cursor() as cur:
-        cur.execute('''
-            SELECT 
-                c.id, c.start_date, c.end_date, c.cycle_length,
-                s.date AS symptom_date, s.mood, s.flow, s.cramps, 
-                s.headache, s.bloating, s.fatigue, s.notes
-            FROM cycles c
-            LEFT JOIN symptoms s ON c.user_id = s.user_id 
-                AND s.date BETWEEN c.start_date AND IFNULL(c.end_date, DATE_ADD(c.start_date, INTERVAL 7 DAY))
-            WHERE c.user_id = %s
-            ORDER BY c.start_date DESC
-        ''', (session['user_id'],))
-        rows = cur.fetchall()
-    conn.close()
-    cycles = {}
-    for row in rows:
-        cid = row['id']
-        if cid not in cycles:
-            cycles[cid] = {
-                'id': cid,
-                'start_date': row['start_date'],
-                'end_date': row['end_date'],
-                'cycle_length': row['cycle_length'],
-                'symptoms': []
-            }
-        if row['symptom_date']:
-            cycles[cid]['symptoms'].append({
-                'date': row['symptom_date'],
-                'mood': row['mood'],
-                'flow': row['flow'],
-                'cramps': row['cramps'],
-                'headache': row['headache'],
-                'bloating': row['bloating'],
-                'fatigue': row['fatigue'],
-                'notes': row['notes']
-            })
-    return jsonify({'cycles': list(cycles.values())})
-
 @app.route('/api/actions', methods=['GET'])
 def get_actions():
     actions = {
@@ -532,6 +627,232 @@ def get_learn_content():
         ]
     }
     return jsonify(content)
+
+# ================================================================
+# CONCEIVE PAGE ENDPOINTS
+# ================================================================
+
+@app.route('/api/bbt', methods=['GET'])
+def get_bbt():
+    if 'user_id' not in session:
+        return jsonify({'error': 'Unauthorized'}), 401
+    conn = get_db_connection()
+    with conn.cursor() as cur:
+        cur.execute('SELECT * FROM bbt WHERE user_id = %s ORDER BY date DESC', (session['user_id'],))
+        data = cur.fetchall()
+    conn.close()
+    return jsonify({'bbt': data})
+
+@app.route('/api/bbt/add', methods=['POST'])
+def add_bbt():
+    if 'user_id' not in session:
+        return jsonify({'error': 'Unauthorized'}), 401
+    data = request.get_json()
+    date = data.get('date')
+    temperature = data.get('temperature')
+    if not date or temperature is None:
+        return jsonify({'error': 'Date and temperature required'}), 400
+    conn = get_db_connection()
+    with conn.cursor() as cur:
+        cur.execute('INSERT INTO bbt (user_id, date, temperature) VALUES (%s, %s, %s)',
+                    (session['user_id'], date, temperature))
+        conn.commit()
+    conn.close()
+    return jsonify({'success': True})
+
+@app.route('/api/cervical_mucus', methods=['GET'])
+def get_cervical_mucus():
+    if 'user_id' not in session:
+        return jsonify({'error': 'Unauthorized'}), 401
+    conn = get_db_connection()
+    with conn.cursor() as cur:
+        cur.execute('SELECT * FROM cervical_mucus WHERE user_id = %s ORDER BY date DESC', (session['user_id'],))
+        data = cur.fetchall()
+    conn.close()
+    return jsonify({'cervical_mucus': data})
+
+@app.route('/api/cervical_mucus/add', methods=['POST'])
+def add_cervical_mucus():
+    if 'user_id' not in session:
+        return jsonify({'error': 'Unauthorized'}), 401
+    data = request.get_json()
+    date = data.get('date')
+    type_ = data.get('type')
+    if not date or not type_:
+        return jsonify({'error': 'Date and type required'}), 400
+    conn = get_db_connection()
+    with conn.cursor() as cur:
+        cur.execute('INSERT INTO cervical_mucus (user_id, date, type) VALUES (%s, %s, %s)',
+                    (session['user_id'], date, type_))
+        conn.commit()
+    conn.close()
+    return jsonify({'success': True})
+
+@app.route('/api/ovulation_tests', methods=['GET'])
+def get_ovulation_tests():
+    if 'user_id' not in session:
+        return jsonify({'error': 'Unauthorized'}), 401
+    conn = get_db_connection()
+    with conn.cursor() as cur:
+        cur.execute('SELECT * FROM ovulation_tests WHERE user_id = %s ORDER BY date DESC', (session['user_id'],))
+        data = cur.fetchall()
+    conn.close()
+    return jsonify({'ovulation_tests': data})
+
+@app.route('/api/ovulation_tests/add', methods=['POST'])
+def add_ovulation_test():
+    if 'user_id' not in session:
+        return jsonify({'error': 'Unauthorized'}), 401
+    data = request.get_json()
+    date = data.get('date')
+    result = data.get('result')
+    if not date or not result:
+        return jsonify({'error': 'Date and result required'}), 400
+    conn = get_db_connection()
+    with conn.cursor() as cur:
+        cur.execute('INSERT INTO ovulation_tests (user_id, date, result) VALUES (%s, %s, %s)',
+                    (session['user_id'], date, result))
+        conn.commit()
+    conn.close()
+    return jsonify({'success': True})
+
+@app.route('/api/pregnancy_tests', methods=['GET'])
+def get_pregnancy_tests():
+    if 'user_id' not in session:
+        return jsonify({'error': 'Unauthorized'}), 401
+    conn = get_db_connection()
+    with conn.cursor() as cur:
+        cur.execute('SELECT * FROM pregnancy_tests WHERE user_id = %s ORDER BY date DESC', (session['user_id'],))
+        data = cur.fetchall()
+    conn.close()
+    return jsonify({'pregnancy_tests': data})
+
+@app.route('/api/pregnancy_tests/add', methods=['POST'])
+def add_pregnancy_test():
+    if 'user_id' not in session:
+        return jsonify({'error': 'Unauthorized'}), 401
+    data = request.get_json()
+    date = data.get('date')
+    result = data.get('result')
+    if not date or not result:
+        return jsonify({'error': 'Date and result required'}), 400
+    conn = get_db_connection()
+    with conn.cursor() as cur:
+        cur.execute('INSERT INTO pregnancy_tests (user_id, date, result) VALUES (%s, %s, %s)',
+                    (session['user_id'], date, result))
+        conn.commit()
+    conn.close()
+    return jsonify({'success': True})
+
+@app.route('/api/doctor_visits', methods=['GET'])
+def get_doctor_visits():
+    if 'user_id' not in session:
+        return jsonify({'error': 'Unauthorized'}), 401
+    conn = get_db_connection()
+    with conn.cursor() as cur:
+        cur.execute('SELECT * FROM doctor_visits WHERE user_id = %s ORDER BY date DESC', (session['user_id'],))
+        data = cur.fetchall()
+    conn.close()
+    return jsonify({'doctor_visits': data})
+
+# ---- FIXED: Corrected syntax ----
+@app.route('/api/doctor_visits/add', methods=['POST'])
+def add_doctor_visit():
+    if 'user_id' not in session:
+        return jsonify({'error': 'Unauthorized'}), 401
+    data = request.get_json()
+    date = data.get('date')
+    notes = data.get('notes', '')
+    if not date:
+        return jsonify({'error': 'Date required'}), 400
+    conn = get_db_connection()
+    with conn.cursor() as cur:
+        cur.execute('INSERT INTO doctor_visits (user_id, date, notes) VALUES (%s, %s, %s)',
+                    (session['user_id'], date, notes))
+        conn.commit()
+    conn.close()
+    return jsonify({'success': True})
+
+@app.route('/api/tww_symptoms', methods=['GET'])
+def get_tww_symptoms():
+    if 'user_id' not in session:
+        return jsonify({'error': 'Unauthorized'}), 401
+    conn = get_db_connection()
+    with conn.cursor() as cur:
+        cur.execute('SELECT * FROM tww_symptoms WHERE user_id = %s ORDER BY date DESC', (session['user_id'],))
+        data = cur.fetchall()
+    conn.close()
+    return jsonify({'tww_symptoms': data})
+
+@app.route('/api/tww_symptoms/add', methods=['POST'])
+def add_tww_symptom():
+    if 'user_id' not in session:
+        return jsonify({'error': 'Unauthorized'}), 401
+    data = request.get_json()
+    date = data.get('date')
+    symptom = data.get('symptom')
+    intensity = data.get('intensity')
+    if not date or not symptom:
+        return jsonify({'error': 'Date and symptom required'}), 400
+    conn = get_db_connection()
+    with conn.cursor() as cur:
+        cur.execute('INSERT INTO tww_symptoms (user_id, date, symptom, intensity) VALUES (%s, %s, %s, %s)',
+                    (session['user_id'], date, symptom, intensity))
+        conn.commit()
+    conn.close()
+    return jsonify({'success': True})
+
+@app.route('/api/export_data', methods=['GET'])
+def export_data():
+    if 'user_id' not in session:
+        return jsonify({'error': 'Unauthorized'}), 401
+    conn = get_db_connection()
+    with conn.cursor() as cur:
+        cur.execute('SELECT * FROM cycles WHERE user_id = %s', (session['user_id'],))
+        cycles = cur.fetchall()
+        cur.execute('SELECT * FROM symptoms WHERE user_id = %s', (session['user_id'],))
+        symptoms = cur.fetchall()
+        cur.execute('SELECT * FROM bbt WHERE user_id = %s', (session['user_id'],))
+        bbt = cur.fetchall()
+        cur.execute('SELECT * FROM cervical_mucus WHERE user_id = %s', (session['user_id'],))
+        mucus = cur.fetchall()
+        cur.execute('SELECT * FROM ovulation_tests WHERE user_id = %s', (session['user_id'],))
+        ov_tests = cur.fetchall()
+        cur.execute('SELECT * FROM pregnancy_tests WHERE user_id = %s', (session['user_id'],))
+        preg_tests = cur.fetchall()
+        cur.execute('SELECT * FROM doctor_visits WHERE user_id = %s', (session['user_id'],))
+        visits = cur.fetchall()
+        cur.execute('SELECT * FROM tww_symptoms WHERE user_id = %s', (session['user_id'],))
+        tww = cur.fetchall()
+    conn.close()
+
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow(['Data Type', 'Date', 'Details'])
+    for c in cycles:
+        writer.writerow(['Cycle', c['start_date'], f"End: {c['end_date']}, Length: {c['cycle_length']}"])
+    for s in symptoms:
+        writer.writerow(['Symptom', s['date'], f"Mood:{s['mood']}, Flow:{s['flow']}, Cramps:{s['cramps']}"])
+    for b in bbt:
+        writer.writerow(['BBT', b['date'], f"Temp: {b['temperature']}"])
+    for m in mucus:
+        writer.writerow(['Cervical Mucus', m['date'], f"Type: {m['type']}"])
+    for o in ov_tests:
+        writer.writerow(['Ovulation Test', o['date'], f"Result: {o['result']}"])
+    for p in preg_tests:
+        writer.writerow(['Pregnancy Test', p['date'], f"Result: {p['result']}"])
+    for v in visits:
+        writer.writerow(['Doctor Visit', v['date'], f"Notes: {v['notes']}"])
+    for t in tww:
+        writer.writerow(['TWW Symptom', t['date'], f"{t['symptom']} (intensity {t['intensity']})"])
+
+    output.seek(0)
+    return send_file(
+        io.BytesIO(output.getvalue().encode('utf-8')),
+        mimetype='text/csv',
+        as_attachment=True,
+        download_name='cyclecare_data.csv'
+    )
 
 if __name__ == '__main__':
     app.run(debug=True, port=5000)

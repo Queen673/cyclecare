@@ -6,13 +6,12 @@
   <title>CycleCare – Dashboard</title>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css" />
-  <!-- FullCalendar CSS -->
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/fullcalendar@5.11.5/main.min.css" />
   <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}" />
 </head>
 <body>
   <div class="app-wrapper">
-    <!-- ========== TOP NAVIGATION BAR ========== -->
+    <!-- ========== NAVIGATION ========== -->
     <nav class="navbar">
       <div class="nav-brand">
         <h1><i class="fas fa-droplet"></i> CycleCare</h1>
@@ -22,6 +21,7 @@
         <li class="nav-item" data-page="log"><i class="fas fa-pen"></i> Log</li>
         <li class="nav-item" data-page="history"><i class="fas fa-history"></i> History</li>
         <li class="nav-item" data-page="actions"><i class="fas fa-heart"></i> Actions</li>
+        <li class="nav-item" data-page="conceive"><i class="fas fa-baby"></i> Conceive</li>
         <li class="nav-item" data-page="learn"><i class="fas fa-book"></i> Learn</li>
       </ul>
       <div class="nav-user">
@@ -30,7 +30,7 @@
       </div>
     </nav>
 
-    <!-- ========== PAGES CONTAINER ========== -->
+    <!-- ========== PAGES ========== -->
     <div class="pages-container">
 
       <!-- ===== DASHBOARD PAGE ===== -->
@@ -66,7 +66,7 @@
           <div id="calendar"></div>
         </div>
 
-        <!-- Quick Log (for period start) -->
+        <!-- Quick Log -->
         <div class="card" style="margin-top:24px;">
           <h3><i class="fas fa-plus-circle"></i> Quick Log</h3>
           <p style="color:#B388D4;">Log the start of your period right now.</p>
@@ -90,6 +90,8 @@
           <h2><i class="fas fa-pen"></i> Log Period & Symptoms</h2>
           <p>Record your period details and daily symptoms.</p>
         </div>
+
+        <!-- Period Log -->
         <div class="card">
           <h3>🩸 Period Log</h3>
           <form id="logPeriodForm">
@@ -98,6 +100,8 @@
             <button type="submit" class="btn-primary">Log Period</button>
           </form>
         </div>
+
+        <!-- Symptoms -->
         <div class="card">
           <h3>📝 Symptoms</h3>
           <form id="symptomForm">
@@ -140,6 +144,208 @@
         <div id="actionsContainer"></div>
       </div>
 
+      <!-- ===== CONCEIVE PAGE ===== -->
+      <div id="page-conceive" class="page">
+        <div class="page-header">
+          <h2><i class="fas fa-baby"></i> Trying to Conceive</h2>
+          <p>Your personalized fertility guide and tracker.</p>
+        </div>
+
+        <!-- Countdown & Daily Tip -->
+        <div class="card">
+          <div style="display: flex; flex-wrap: wrap; gap: 16px; justify-content: space-between;">
+            <div style="flex: 1; min-width: 140px;">
+              <div style="color: #B388D4; font-size: 14px;">🕒 Days until ovulation</div>
+              <div style="font-size: 28px; font-weight: 700; color: #D4AF37;" id="conceiveDaysToOvulation">--</div>
+            </div>
+            <div style="flex: 1; min-width: 140px;">
+              <div style="color: #B388D4; font-size: 14px;">💕 Days left in fertile window</div>
+              <div style="font-size: 28px; font-weight: 700; color: #FF8A80;" id="conceiveDaysLeftFertile">--</div>
+            </div>
+          </div>
+          <div style="margin-top: 12px; background: #0A0A0A; padding: 12px 16px; border-radius: 12px; border-left: 4px solid #D4AF37;">
+            <div style="color: #D4B8E0; font-size: 14px;" id="conceiveDailyTip">Loading daily tip...</div>
+          </div>
+        </div>
+
+        <!-- Fertility Dates -->
+        <div class="card">
+          <h3><i class="fas fa-calendar-check"></i> Your Fertility Dates</h3>
+          <div style="display: flex; flex-wrap: wrap; gap: 16px;">
+            <div style="background: #0A0A0A; padding: 12px 20px; border-radius: 12px; flex: 1; min-width: 140px; text-align: center;">
+              <div style="color: #B388D4; font-size: 13px;">Fertile Window</div>
+              <div style="font-size: 18px; font-weight: 700; color: #D4AF37;" id="conceiveFertileWindow">--</div>
+            </div>
+            <div style="background: #0A0A0A; padding: 12px 20px; border-radius: 12px; flex: 1; min-width: 140px; text-align: center;">
+              <div style="color: #B388D4; font-size: 13px;">Ovulation Day</div>
+              <div style="font-size: 18px; font-weight: 700; color: #D4AF37;" id="conceiveOvulation">--</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- BBT -->
+        <div class="card">
+          <h3><i class="fas fa-thermometer-half"></i> Basal Body Temperature (BBT)</h3>
+          <p style="color: #B388D4; font-size: 14px;">Log your temperature each morning to confirm ovulation.</p>
+          <form id="bbtForm" style="display: flex; gap: 12px; flex-wrap: wrap; margin-top: 8px;">
+            <div style="flex: 1; min-width: 120px;"><input type="date" id="bbtDate" class="form-control" required /></div>
+            <div style="flex: 1; min-width: 100px;"><input type="number" step="0.01" id="bbtTemp" placeholder="36.5" class="form-control" required /></div>
+            <button type="submit" class="btn-sm btn-primary" style="flex: 0 0 auto;">Log BBT</button>
+          </form>
+          <div id="bbtHistory" style="margin-top: 12px; max-height: 150px; overflow-y: auto;">
+            <ul id="bbtList" class="history-list"></ul>
+          </div>
+        </div>
+
+        <!-- Cervical Mucus -->
+        <div class="card">
+          <h3><i class="fas fa-water"></i> Cervical Mucus</h3>
+          <p style="color: #B388D4; font-size: 14px;">Track your cervical mucus type – a key fertility sign.</p>
+          <form id="mucusForm" style="display: flex; gap: 12px; flex-wrap: wrap; margin-top: 8px;">
+            <div style="flex: 1; min-width: 120px;"><input type="date" id="mucusDate" class="form-control" required /></div>
+            <div style="flex: 1; min-width: 120px;">
+              <select id="mucusType" class="form-control">
+                <option value="dry">Dry</option>
+                <option value="sticky">Sticky</option>
+                <option value="creamy">Creamy</option>
+                <option value="egg_white">Egg‑white</option>
+              </select>
+            </div>
+            <button type="submit" class="btn-sm btn-primary" style="flex: 0 0 auto;">Log</button>
+          </form>
+          <div id="mucusHistory" style="margin-top: 12px; max-height: 150px; overflow-y: auto;">
+            <ul id="mucusList" class="history-list"></ul>
+          </div>
+        </div>
+
+        <!-- Ovulation Tests -->
+        <div class="card">
+          <h3><i class="fas fa-flask"></i> Ovulation Tests (LH Surge)</h3>
+          <p style="color: #B388D4; font-size: 14px;">Log positive/negative tests to pinpoint ovulation.</p>
+          <form id="ovTestForm" style="display: flex; gap: 12px; flex-wrap: wrap; margin-top: 8px;">
+            <div style="flex: 1; min-width: 120px;"><input type="date" id="ovTestDate" class="form-control" required /></div>
+            <div style="flex: 1; min-width: 120px;">
+              <select id="ovTestResult" class="form-control">
+                <option value="negative">Negative</option>
+                <option value="positive">Positive</option>
+              </select>
+            </div>
+            <button type="submit" class="btn-sm btn-primary" style="flex: 0 0 auto;">Log</button>
+          </form>
+          <div id="ovTestHistory" style="margin-top: 12px; max-height: 150px; overflow-y: auto;">
+            <ul id="ovTestList" class="history-list"></ul>
+          </div>
+        </div>
+
+        <!-- Pregnancy Tests -->
+        <div class="card">
+          <h3><i class="fas fa-test-tube"></i> Pregnancy Tests</h3>
+          <form id="pregTestForm" style="display: flex; gap: 12px; flex-wrap: wrap; margin-top: 8px;">
+            <div style="flex: 1; min-width: 120px;"><input type="date" id="pregTestDate" class="form-control" required /></div>
+            <div style="flex: 1; min-width: 120px;">
+              <select id="pregTestResult" class="form-control">
+                <option value="negative">Negative</option>
+                <option value="positive">Positive</option>
+              </select>
+            </div>
+            <button type="submit" class="btn-sm btn-primary" style="flex: 0 0 auto;">Log</button>
+          </form>
+          <div id="pregTestHistory" style="margin-top: 12px; max-height: 150px; overflow-y: auto;">
+            <ul id="pregTestList" class="history-list"></ul>
+          </div>
+        </div>
+
+        <!-- TWW Symptoms -->
+        <div class="card">
+          <h3><i class="fas fa-heartbeat"></i> Two‑Week Wait Symptoms</h3>
+          <p style="color: #B388D4; font-size: 14px;">Log any symptoms during the two‑week wait after ovulation.</p>
+          <form id="twwForm" style="display: flex; gap: 12px; flex-wrap: wrap; margin-top: 8px;">
+            <div style="flex: 1; min-width: 120px;"><input type="date" id="twwDate" class="form-control" required /></div>
+            <div style="flex: 1; min-width: 120px;"><input type="text" id="twwSymptom" placeholder="Symptom" class="form-control" required /></div>
+            <div style="flex: 1; min-width: 80px;"><input type="number" id="twwIntensity" placeholder="1-5" min="1" max="5" class="form-control" required /></div>
+            <button type="submit" class="btn-sm btn-primary" style="flex: 0 0 auto;">Log</button>
+          </form>
+          <div id="twwHistory" style="margin-top: 12px; max-height: 150px; overflow-y: auto;">
+            <ul id="twwList" class="history-list"></ul>
+          </div>
+        </div>
+
+        <!-- Doctor Visits -->
+        <div class="card">
+          <h3><i class="fas fa-stethoscope"></i> Doctor Visits</h3>
+          <form id="doctorVisitForm" style="display: flex; gap: 12px; flex-wrap: wrap; margin-top: 8px;">
+            <div style="flex: 1; min-width: 120px;"><input type="date" id="doctorVisitDate" class="form-control" required /></div>
+            <div style="flex: 2; min-width: 200px;"><input type="text" id="doctorVisitNotes" placeholder="Notes" class="form-control" /></div>
+            <button type="submit" class="btn-sm btn-primary" style="flex: 0 0 auto;">Log</button>
+          </form>
+          <div id="doctorVisitHistory" style="margin-top: 12px; max-height: 150px; overflow-y: auto;">
+            <ul id="doctorVisitList" class="history-list"></ul>
+          </div>
+        </div>
+
+        <!-- Partner Resources -->
+        <div class="card">
+          <h3><i class="fas fa-users"></i> Partner Resources</h3>
+          <ul style="list-style: none; padding: 0;">
+            <li style="padding: 6px 0; color: #D4B8E0;">• <strong>Diet:</strong> Zinc, selenium, and vitamin C boost sperm health.</li>
+            <li style="padding: 6px 0; color: #D4B8E0;">• <strong>Heat exposure:</strong> Avoid hot baths and tight underwear.</li>
+            <li style="padding: 6px 0; color: #D4B8E0;">• <strong>Stress:</strong> Manage stress together – it affects both partners.</li>
+            <li style="padding: 6px 0; color: #D4B8E0;">• <strong>Lifestyle:</strong> Limit alcohol and smoking, maintain a healthy weight.</li>
+          </ul>
+        </div>
+
+        <!-- Myths vs Facts -->
+        <div class="card">
+          <h3><i class="fas fa-times-circle"></i> Myths vs. Facts</h3>
+          <div style="display: grid; gap: 12px;">
+            <div style="background: #0A0A0A; padding: 12px 16px; border-radius: 10px; border-left: 4px solid #FF8A80;">
+              <strong style="color: #FF8A80;">❌ Myth:</strong> <span style="color: #B388D4;">You can only get pregnant on ovulation day.</span><br>
+              <strong style="color: #98FF98;">✅ Fact:</strong> <span style="color: #D4B8E0;">Sperm can survive up to 5 days, so your fertile window is 5 days before ovulation + ovulation day.</span>
+            </div>
+            <div style="background: #0A0A0A; padding: 12px 16px; border-radius: 10px; border-left: 4px solid #FF8A80;">
+              <strong style="color: #FF8A80;">❌ Myth:</strong> <span style="color: #B388D4;">Lying down after sex increases chances.</span><br>
+              <strong style="color: #98FF98;">✅ Fact:</strong> <span style="color: #D4B8E0;">Sperm reaches the cervix within seconds – lying down isn't necessary.</span>
+            </div>
+            <div style="background: #0A0A0A; padding: 12px 16px; border-radius: 10px; border-left: 4px solid #FF8A80;">
+              <strong style="color: #FF8A80;">❌ Myth:</strong> <span style="color: #B388D4;">Stress doesn't affect fertility.</span><br>
+              <strong style="color: #98FF98;">✅ Fact:</strong> <span style="color: #D4B8E0;">Chronic stress can disrupt ovulation. Managing stress is important.</span>
+            </div>
+            <div style="background: #0A0A0A; padding: 12px 16px; border-radius: 10px; border-left: 4px solid #FF8A80;">
+              <strong style="color: #FF8A80;">❌ Myth:</strong> <span style="color: #B388D4;">Only women need to see a doctor.</span><br>
+              <strong style="color: #98FF98;">✅ Fact:</strong> <span style="color: #D4B8E0;">Male factor infertility is common – both partners should be evaluated.</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- When to See a Doctor -->
+        <div class="card">
+          <h3><i class="fas fa-stethoscope"></i> When to See a Doctor</h3>
+          <ul style="list-style: none; padding: 0;">
+            <li style="padding: 6px 0; color: #D4B8E0;">• If you've been trying for <strong>12 months</strong> (or <strong>6 months</strong> if you're over 35).</li>
+            <li style="padding: 6px 0; color: #D4B8E0;">• If you have irregular cycles (longer than 35 days or shorter than 21 days).</li>
+            <li style="padding: 6px 0; color: #D4B8E0;">• If you've had <strong>two or more miscarriages</strong>.</li>
+            <li style="padding: 6px 0; color: #D4B8E0;">• If you have known conditions like PCOS, endometriosis, or thyroid issues.</li>
+          </ul>
+        </div>
+
+        <!-- Export Data -->
+        <div class="card">
+          <h3><i class="fas fa-file-export"></i> Export Your Data</h3>
+          <p style="color: #B388D4; font-size: 14px;">Download all your cycle data as a CSV file to share with your doctor.</p>
+          <a href="/api/export_data" class="btn-sm btn-primary" style="display: inline-block; text-decoration: none; text-align: center;">📥 Download CSV</a>
+        </div>
+
+        <!-- Trusted Resources -->
+        <div class="card">
+          <h3><i class="fas fa-link"></i> Trusted Resources</h3>
+          <ul style="list-style: none; padding: 0;">
+            <li style="padding: 4px 0;"><a href="https://www.nhs.uk/conditions/planning-pregnancy/" target="_blank" style="color: #D4AF37; text-decoration: none;">NHS – Planning Pregnancy</a></li>
+            <li style="padding: 4px 0;"><a href="https://www.mayoclinic.org/healthy-lifestyle/getting-pregnant" target="_blank" style="color: #D4AF37; text-decoration: none;">Mayo Clinic – Getting Pregnant</a></li>
+            <li style="padding: 4px 0;"><a href="https://www.fertilityfoundation.org/" target="_blank" style="color: #D4AF37; text-decoration: none;">Fertility Foundation</a></li>
+          </ul>
+        </div>
+      </div>
+
       <!-- ===== LEARN PAGE ===== -->
       <div id="page-learn" class="page">
         <div class="page-header">
@@ -150,7 +356,6 @@
       </div>
 
     </div><!-- end pages-container -->
-
   </div><!-- end app-wrapper -->
 
   <!-- ========== AUTO-PROMPT MODAL ========== -->
@@ -158,7 +363,7 @@
     <div class="modal-content">
       <span class="modal-close" id="modalClose">&times;</span>
       <h3>🌸 Period is coming soon!</h3>
-      <p id="modalMessage">Your next period is predicted in the next few days. Please log your symptoms to help us track your cycle better.</p>
+      <p id="modalMessage">Your next period is predicted soon. Please log your symptoms.</p>
       <button class="btn-primary" id="modalGoToLog">Go to Log</button>
       <button class="btn-secondary" id="modalDismiss">Dismiss</button>
     </div>

@@ -21,10 +21,12 @@
         <input type="password" id="password" name="password" placeholder="••••••••" required />
         <button type="submit" class="btn-login">Sign In</button>
       </form>
+      <div style="margin-top:12px; text-align:center;">
+        <a href="{{ url_for('forgot_password') }}" style="color:#B388D4; text-decoration:none; font-size:14px;">Forgot Password?</a>
+      </div>
       <div style="margin-top:16px; text-align:center; color:#B388D4; font-size:14px;">
         Don't have an account? <a href="{{ url_for('register') }}" style="color:#D4AF37; text-decoration:none; font-weight:600;">Register here</a>
       </div>
-      <div class="demo-note">Demo: demo@cyclecare.com / demo</div>
     </div>
   </div>
 </body>

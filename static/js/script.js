@@ -1,11 +1,13 @@
 // ================================================================
 //  CycleCare – Complete Frontend Logic
-//  Navigation, Pages, Calendar, Auto-Prompt, API calls
+//  Navigation, Pages, Calendar, Auto-Prompt, Conceive Page
 // ================================================================
 
 const API_BASE = '/api';
 let calendarInstance = null;
 let allCycles = [];
+let predictionData = null;
+let profileData = null;
 
 // --- Toast ---
 const toast = document.createElement('div');
@@ -31,7 +33,22 @@ async function apiCall(endpoint, method = 'GET', body = null) {
 }
 
 // ================================================================
-//  NAVIGATION
+//  HELPER – Compare dates as YYYY-MM-DD (local time)
+// ================================================================
+function toDateStr(date) {
+    const d = new Date(date);
+    return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0');
+}
+function isSameDay(d1, d2) {
+    return toDateStr(d1) === toDateStr(d2);
+}
+function isBetween(date, start, end) {
+    const d = toDateStr(date);
+    return d >= toDateStr(start) && d <= toDateStr(end);
+}
+
+// ================================================================
+//  NAVIGATION (with page‑specific loads)
 // ================================================================
 document.querySelectorAll('.nav-item').forEach(item => {
     item.addEventListener('click', function() {
@@ -40,10 +57,12 @@ document.querySelectorAll('.nav-item').forEach(item => {
         const page = this.dataset.page;
         document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
         document.getElementById('page-' + page).classList.add('active');
-        // Load data for the page if needed
+
+        // Load data for the page
         if (page === 'history') loadHistory();
         if (page === 'actions') loadActions();
         if (page === 'learn') loadLearn();
+        if (page === 'conceive') loadConceive();
         if (page === 'dashboard') loadDashboard();
     });
 });
@@ -53,16 +72,21 @@ document.querySelectorAll('.nav-item').forEach(item => {
 // ================================================================
 async function loadDashboard() {
     try {
-        const data = await apiCall('/prediction');
-        if (data && data.next_period) {
-            document.getElementById('dashCycleDay').textContent = data.cycle_day || '--';
-            document.getElementById('dashNextPeriod').textContent = data.next_period || '--';
-            document.getElementById('dashOvulation').textContent = data.ovulation_day || '--';
+        // Load user profile and prediction
+        const userData = await apiCall('/user');
+        profileData = userData.profile;
+        const pred = await apiCall('/prediction');
+        predictionData = pred;
+
+        if (pred && pred.next_period) {
+            document.getElementById('dashCycleDay').textContent = pred.cycle_day || '--';
+            document.getElementById('dashNextPeriod').textContent = pred.next_period || '--';
+            document.getElementById('dashOvulation').textContent = pred.ovulation_day || '--';
             document.getElementById('dashFertileWindow').textContent =
-                (data.fertile_window_start ? data.fertile_window_start + ' to ' + data.fertile_window_end : '--');
+                (pred.fertile_window_start ? pred.fertile_window_start + ' to ' + pred.fertile_window_end : '--');
             // Progress
-            const total = 28; // could use avg_cycle_length
-            const day = data.cycle_day || 0;
+            const total = 28;
+            const day = pred.cycle_day || 0;
             const pct = Math.min((day / total) * 100, 100);
             document.getElementById('cycleProgressFill').style.width = pct + '%';
             document.getElementById('dashCycleDayProgress').textContent = day;
@@ -70,6 +94,8 @@ async function loadDashboard() {
         }
         // Check for auto-prompt
         await checkAutoPrompt();
+        // Reload calendar with fresh data
+        await loadCalendar();
     } catch (e) { console.warn('Dashboard load error', e); }
 }
 
@@ -100,7 +126,6 @@ document.getElementById('modalDismiss').addEventListener('click', function() {
 });
 document.getElementById('modalGoToLog').addEventListener('click', function() {
     document.getElementById('autoPromptModal').style.display = 'none';
-    // Navigate to Log page
     document.querySelectorAll('.nav-item').forEach(i => i.classList.remove('active'));
     document.querySelector('.nav-item[data-page="log"]').classList.add('active');
     document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
@@ -200,7 +225,6 @@ async function loadActions() {
         const container = document.getElementById('actionsContainer');
         container.innerHTML = '';
 
-        // Foods
         const foodSection = document.createElement('div');
         foodSection.className = 'action-section';
         foodSection.innerHTML = `<h4>🍲 Foods to Eat</h4><ul>`;
@@ -210,7 +234,6 @@ async function loadActions() {
         foodSection.innerHTML += `</ul>`;
         container.appendChild(foodSection);
 
-        // Exercises
         const exerciseSection = document.createElement('div');
         exerciseSection.className = 'action-section';
         exerciseSection.innerHTML = `<h4>🧘 Exercises</h4><ul>`;
@@ -220,7 +243,6 @@ async function loadActions() {
         exerciseSection.innerHTML += `</ul>`;
         container.appendChild(exerciseSection);
 
-        // Remedies
         const remedySection = document.createElement('div');
         remedySection.className = 'action-section';
         remedySection.innerHTML = `<h4>💆 Remedies for Cramps</h4><ul>`;
@@ -251,29 +273,100 @@ async function loadLearn() {
 }
 
 // ================================================================
-//  CALENDAR
+//  CONCEIVE PAGE – Load fertility data
+// ================================================================
+function loadConceive() {
+    // If predictionData is not already loaded, fetch it
+    if (!predictionData) {
+        apiCall('/prediction')
+            .then(pred => {
+                predictionData = pred;
+                updateConceiveUI(pred);
+            })
+            .catch(() => {
+                document.getElementById('conceiveDaysToOvulation').textContent = '--';
+                document.getElementById('conceiveDaysLeftFertile').textContent = '--';
+                document.getElementById('conceiveDailyTip').textContent = 'Please log your period to get predictions.';
+            });
+    } else {
+        updateConceiveUI(predictionData);
+    }
+}
+
+function updateConceiveUI(pred) {
+    if (!pred) {
+        document.getElementById('conceiveDaysToOvulation').textContent = '--';
+        document.getElementById('conceiveDaysLeftFertile').textContent = '--';
+        document.getElementById('conceiveDailyTip').textContent = 'No cycle data yet. Log your period to get predictions.';
+        document.getElementById('conceiveFertileWindow').textContent = '--';
+        document.getElementById('conceiveOvulation').textContent = '--';
+        return;
+    }
+
+    // ---- Days until ovulation ----
+    const today = new Date();
+    const ovulationDay = new Date(pred.ovulation_day);
+    const daysUntilOvulation = Math.ceil((ovulationDay - today) / (1000 * 60 * 60 * 24));
+    document.getElementById('conceiveDaysToOvulation').textContent = daysUntilOvulation > 0 ? daysUntilOvulation : 'Today!';
+
+    // ---- Days left in fertile window ----
+    const fertileEnd = new Date(pred.fertile_window_end);
+    const daysLeft = Math.ceil((fertileEnd - today) / (1000 * 60 * 60 * 24));
+    document.getElementById('conceiveDaysLeftFertile').textContent = daysLeft > 0 ? daysLeft : '0';
+
+    // ---- Daily tip (based on cycle day) ----
+    const cycleDay = pred.cycle_day || 0;
+    let tip = '';
+    if (cycleDay <= 5) {
+        tip = '🩸 Your period has started. Rest and hydrate.';
+    } else if (cycleDay <= 10) {
+        tip = '🌱 You are in the follicular phase. Your fertile window is approaching.';
+    } else if (cycleDay <= 13) {
+        tip = '💕 Your fertile window is near. Start tracking cervical mucus.';
+    } else if (cycleDay === 14) {
+        tip = '🥚 Today is ovulation day – your most fertile day!';
+    } else if (cycleDay <= 20) {
+        tip = '🌙 Ovulation has passed. You are in the luteal phase.';
+    } else {
+        tip = '🌸 Your next period is coming soon. Take care of yourself.';
+    }
+    document.getElementById('conceiveDailyTip').textContent = tip;
+
+    // ---- Fertile window & ovulation day ----
+    const fw = pred.fertile_window_start && pred.fertile_window_end ?
+        `${pred.fertile_window_start} – ${pred.fertile_window_end}` : '--';
+    document.getElementById('conceiveFertileWindow').textContent = fw;
+    document.getElementById('conceiveOvulation').textContent = pred.ovulation_day || '--';
+}
+
+// ================================================================
+//  CALENDAR (with day colors)
 // ================================================================
 async function loadCalendar() {
     if (calendarInstance) {
         calendarInstance.destroy();
     }
     const calendarEl = document.getElementById('calendar');
+
     // Fetch cycles to get events
     const cycles = await apiCall('/cycles');
     const events = cycles.cycles.map(c => ({
         title: '🩸 Period',
         start: c.start_date,
         end: c.end_date ? new Date(new Date(c.end_date).getTime() + 86400000) : null,
-        color: '#6B2F8A'
+        color: '#FF4444',
+        allDay: true
     }));
-    // Also add ovulation and fertile window if prediction available
+
+    // Add ovulation and fertile window events
     try {
         const pred = await apiCall('/prediction');
         if (pred && pred.ovulation_day) {
             events.push({
                 title: '🥚 Ovulation',
                 start: pred.ovulation_day,
-                color: '#D4AF37'
+                color: '#D4AF37',
+                allDay: true
             });
             if (pred.fertile_window_start && pred.fertile_window_end) {
                 events.push({
@@ -281,11 +374,49 @@ async function loadCalendar() {
                     start: pred.fertile_window_start,
                     end: new Date(new Date(pred.fertile_window_end).getTime() + 86400000),
                     color: '#B388D4',
-                    textColor: '#0A0A0A'
+                    textColor: '#0A0A0A',
+                    allDay: true
                 });
             }
         }
     } catch (e) {}
+
+    // Ensure profile and prediction data are loaded
+    if (!profileData) {
+        try {
+            const userData = await apiCall('/user');
+            profileData = userData.profile;
+        } catch (e) {}
+    }
+    if (!predictionData) {
+        try {
+            predictionData = await apiCall('/prediction');
+        } catch (e) {}
+    }
+
+    // Prepare cycle date ranges using local dates
+    let periodStart = null, periodEnd = null, ovulationDay = null, fertileStart = null, fertileEnd = null;
+    if (profileData && profileData.last_period_start) {
+        periodStart = new Date(profileData.last_period_start);
+        if (profileData.last_period_end) {
+            periodEnd = new Date(profileData.last_period_end);
+        } else {
+            const duration = profileData.avg_period_duration || 5;
+            periodEnd = new Date(periodStart);
+            periodEnd.setDate(periodEnd.getDate() + duration - 1);
+        }
+    }
+    if (predictionData) {
+        if (predictionData.ovulation_day) {
+            ovulationDay = new Date(predictionData.ovulation_day);
+        }
+        if (predictionData.fertile_window_start && predictionData.fertile_window_end) {
+            fertileStart = new Date(predictionData.fertile_window_start);
+            fertileEnd = new Date(predictionData.fertile_window_end);
+        }
+    }
+
+    // Calendar initialization
     calendarInstance = new FullCalendar.Calendar(calendarEl, {
         initialView: 'dayGridMonth',
         events: events,
@@ -296,6 +427,23 @@ async function loadCalendar() {
         },
         eventDidMount: function(info) {
             info.el.title = info.event.title;
+        },
+        dayCellClassNames: function(info) {
+            const date = info.date;
+            if (!periodStart || !predictionData) return [];
+            const nextPeriod = new Date(predictionData.next_period);
+            if (date < periodStart || date >= nextPeriod) return [];
+
+            if (isBetween(date, periodStart, periodEnd)) {
+                return ['period-day'];
+            }
+            if (fertileStart && fertileEnd && isBetween(date, fertileStart, fertileEnd)) {
+                return ['fertile-day'];
+            }
+            if (ovulationDay && isSameDay(date, ovulationDay)) {
+                return ['ovulation-day'];
+            }
+            return ['safe-day'];
         }
     });
     calendarInstance.render();
@@ -305,19 +453,15 @@ async function loadCalendar() {
 //  INIT
 // ================================================================
 document.addEventListener('DOMContentLoaded', function() {
-    // Set today's date in date inputs
     const today = new Date().toISOString().split('T')[0];
     document.querySelectorAll('input[type="date"]').forEach(el => {
         if (!el.value) el.value = today;
     });
-    // Load dashboard by default
     loadDashboard();
-    // Load calendar after DOM
-    setTimeout(loadCalendar, 500);
-    // Load actions/learn for faster switch
     loadActions();
     loadLearn();
     loadHistory();
+    loadConceive(); // Load conceive page data on first load
 });
 
-console.log('💜 CycleCare fully loaded with navbar, calendar & auto-prompt!');
+console.log('💜 CycleCare fully loaded with conceive page!');
