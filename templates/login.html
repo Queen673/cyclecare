@@ -11,23 +11,62 @@
 <body>
   <div class="fullscreen">
     <div class="login-container">
-      <h1><i class="fas fa-droplet"></i> CycleCare</h1>
-      <div class="subtitle">Menstrual Health Tracker</div>
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <h1><i class="fas fa-droplet"></i> <span data-i18n="app_name">CycleCare</span></h1>
+        <div class="lang-switcher" style="margin-bottom:8px;">
+          <button class="lang-btn active" data-lang="en">EN</button>
+          <button class="lang-btn" data-lang="fr">FR</button>
+        </div>
+      </div>
+      <div class="subtitle" data-i18n="login_subtitle">Menstrual Health Tracker</div>
       {% if error %}<div class="error">{{ error }}</div>{% endif %}
       <form method="POST" action="{{ url_for('login') }}">
-        <label for="email">Email</label>
-        <input type="email" id="email" name="email" placeholder="your@email.com" required />
-        <label for="password">Password</label>
-        <input type="password" id="password" name="password" placeholder="••••••••" required />
-        <button type="submit" class="btn-login">Sign In</button>
+        <label for="email" data-i18n="email">Email</label>
+        <input type="email" id="email" name="email" placeholder="your@email.com" required data-i18n-placeholder="email_placeholder" />
+        <label for="password" data-i18n="password">Password</label>
+        <input type="password" id="password" name="password" placeholder="••••••••" required data-i18n-placeholder="password_placeholder" />
+        <button type="submit" class="btn-login" data-i18n="sign_in">Sign In</button>
       </form>
       <div style="margin-top:12px; text-align:center;">
-        <a href="{{ url_for('forgot_password') }}" style="color:#B388D4; text-decoration:none; font-size:14px;">Forgot Password?</a>
+        <a href="{{ url_for('forgot_password') }}" style="color:#B388D4; text-decoration:none; font-size:14px;" data-i18n="forgot_password">Forgot Password?</a>
       </div>
       <div style="margin-top:16px; text-align:center; color:#B388D4; font-size:14px;">
-        Don't have an account? <a href="{{ url_for('register') }}" style="color:#D4AF37; text-decoration:none; font-weight:600;">Register here</a>
+        <span data-i18n="no_account">Don't have an account?</span>
+        <a href="{{ url_for('register') }}" style="color:#D4AF37; text-decoration:none; font-weight:600;" data-i18n="register_here">Register here</a>
       </div>
     </div>
   </div>
+
+  <script>
+    // Language switcher
+    const langBtns = document.querySelectorAll('.lang-btn');
+    async function loadTranslations(lang) {
+      try {
+        const res = await fetch(`/static/i18n/${lang}.json`);
+        const translations = await res.json();
+        applyTranslations(translations);
+        localStorage.setItem('lang', lang);
+        langBtns.forEach(b => b.classList.remove('active'));
+        document.querySelector(`.lang-btn[data-lang="${lang}"]`).classList.add('active');
+      } catch(e) { console.warn('Translation load failed'); }
+    }
+    function applyTranslations(translations) {
+      document.querySelectorAll('[data-i18n]').forEach(el => {
+        const key = el.dataset.i18n;
+        if (translations[key]) el.textContent = translations[key];
+      });
+      document.querySelectorAll('[data-i18n-placeholder]').forEach(el => {
+        const key = el.dataset.i18nPlaceholder;
+        if (translations[key]) el.placeholder = translations[key];
+      });
+    }
+    langBtns.forEach(btn => {
+      btn.addEventListener('click', function() {
+        loadTranslations(this.dataset.lang);
+      });
+    });
+    const savedLang = localStorage.getItem('lang') || 'en';
+    loadTranslations(savedLang);
+  </script>
 </body>
 </html>

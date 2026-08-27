@@ -1,6 +1,5 @@
 """
-CycleCare – Full backend
-Registration with gender, period history, forgot password
+CycleCare – Complete Backend (All Syntax Errors Fixed)
 """
 
 import os
@@ -8,6 +7,7 @@ import pymysql
 import pymysql.cursors
 from flask import Flask, request, jsonify, render_template, session, redirect, url_for, send_file
 from flask_cors import CORS
+from flask_mail import Mail, Message
 from dotenv import load_dotenv
 from datetime import datetime, timedelta
 import secrets
@@ -18,9 +18,16 @@ load_dotenv()
 
 app = Flask(__name__, static_folder='static', template_folder='templates')
 app.secret_key = os.getenv('SECRET_KEY', 'dev_secret_key')
+
+# Mail config (optional)
+app.config['MAIL_SERVER'] = os.getenv('MAIL_SERVER', 'smtp.gmail.com')
+app.config['MAIL_PORT'] = int(os.getenv('MAIL_PORT', 587))
+app.config['MAIL_USE_TLS'] = os.getenv('MAIL_USE_TLS', 'True') == 'True'
+app.config['MAIL_USERNAME'] = os.getenv('MAIL_USERNAME')
+app.config['MAIL_PASSWORD'] = os.getenv('MAIL_PASSWORD')
+mail = Mail(app)
 CORS(app)
 
-# ---------- DATABASE CONNECTION ----------
 def get_db_connection():
     return pymysql.connect(
         host=os.getenv('MYSQL_HOST', 'localhost'),
@@ -32,7 +39,6 @@ def get_db_connection():
         autocommit=False
     )
 
-# ---------- INITIALIZE DATABASE ----------
 def init_db():
     conn = get_db_connection()
     try:
@@ -45,20 +51,15 @@ def init_db():
                     email VARCHAR(100) UNIQUE NOT NULL,
                     password VARCHAR(100) NOT NULL,
                     phone VARCHAR(20),
+                    gender ENUM('male','female') DEFAULT 'female',
+                    partner_email VARCHAR(100),
+                    reset_token VARCHAR(100),
+                    reset_token_expiry DATETIME,
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 )
             ''')
-            # Add missing columns if they don't exist
             try:
-                cur.execute("ALTER TABLE users ADD COLUMN gender ENUM('male','female') DEFAULT 'female'")
-            except Exception:
-                pass
-            try:
-                cur.execute("ALTER TABLE users ADD COLUMN reset_token VARCHAR(100)")
-            except Exception:
-                pass
-            try:
-                cur.execute("ALTER TABLE users ADD COLUMN reset_token_expiry DATETIME")
+                cur.execute("ALTER TABLE users ADD COLUMN partner_email VARCHAR(100)")
             except Exception:
                 pass
 
@@ -193,9 +194,22 @@ def init_db():
                     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
                 )
             ''')
+            # Messages table
+            cur.execute('''
+                CREATE TABLE IF NOT EXISTS messages (
+                    id INT AUTO_INCREMENT PRIMARY KEY,
+                    from_user_id INT NOT NULL,
+                    to_user_email VARCHAR(100) NOT NULL,
+                    subject VARCHAR(255),
+                    message TEXT,
+                    is_read BOOLEAN DEFAULT FALSE,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (from_user_id) REFERENCES users(id) ON DELETE CASCADE
+                )
+            ''')
             conn.commit()
 
-        # Seed demo user (only for testing – remove in production)
+        # Seed demo user and content
         with conn.cursor() as cur:
             cur.execute("SELECT id FROM users WHERE email = 'demo@cyclecare.com'")
             if not cur.fetchone():
@@ -210,24 +224,28 @@ def init_db():
                     VALUES (%s, 28, 5, '09:00:00', 'Time to check your calendar', CURDATE() - INTERVAL 5 DAY, CURDATE() - INTERVAL 1 DAY)
                 ''', (user_id,))
                 cur.execute('''
-                    INSERT INTO cycles (user_id, start_date, end_date)
-                    VALUES (%s, CURDATE() - INTERVAL 5 DAY, CURDATE() - INTERVAL 1 DAY)
+                    INSERT INTO cycles (user_id, start_date, end_date, cycle_length)
+                    VALUES (%s, CURDATE() - INTERVAL 5 DAY, CURDATE() - INTERVAL 1 DAY, 28)
                 ''', (user_id,))
                 cur.executemany('''
                     INSERT INTO educational_content (title, category, content, source)
                     VALUES (%s, %s, %s, %s)
                 ''', [
                     ('Understanding Your Menstrual Cycle', 'menstruation',
-                     'The menstrual cycle is the monthly series of changes...', 'WHO'),
+                     'Your menstrual cycle is the monthly series of changes...', 'WHO'),
                     ('How to Calculate Safe Days', 'fertility',
                      'To find your safe days, you need to track your cycle length...', 'Mayo Clinic'),
                     ('Ovulation – When and How to Track', 'ovulation',
                      'Ovulation occurs about 14 days before your next period...', 'NHS'),
                     ('Nutrition and Lifestyle for Hormonal Balance', 'nutrition',
                      'A balanced lifestyle supports healthy hormones...', 'Harvard Health'),
+                    ('Emotional Changes During Your Cycle', 'mental',
+                     'Hormonal changes can affect your mood...', 'NHS'),
+                    ('When to See a Doctor', 'mental',
+                     'You should consult a healthcare provider if you experience...', 'WHO'),
                 ])
                 conn.commit()
-        print("✅ MySQL tables and demo data ready")
+        print("✅ MySQL tables ready")
     except Exception as e:
         print("❌ DB init error:", e)
     finally:
@@ -235,7 +253,24 @@ def init_db():
 
 init_db()
 
-# ---------- CYCLE PREDICTION ----------
+def send_email(to, subject, body):
+    try:
+        if app.config['MAIL_USERNAME'] and app.config['MAIL_PASSWORD']:
+            msg = Message(subject, sender=app.config['MAIL_USERNAME'], recipients=[to])
+            msg.body = body
+            mail.send(msg)
+            print(f"📧 Email sent to {to}")
+            return True
+        else:
+            print("⚠️ Email credentials not set. Printing email to console:")
+            print(f"To: {to}\nSubject: {subject}\nBody:\n{body}")
+            return False
+    except Exception as e:
+        print(f"❌ Email error: {e}")
+        print("📧 Printing email to console:")
+        print(f"To: {to}\nSubject: {subject}\nBody:\n{body}")
+        return False
+
 def predict_cycle(last_period_start, avg_cycle_length=28):
     if not last_period_start:
         return None
@@ -291,7 +326,6 @@ def dashboard():
     conn.close()
     return render_template('dashboard.html', user=user, profile=profile)
 
-# ---------- REGISTER ----------
 @app.route('/register', methods=['GET', 'POST'])
 def register():
     if request.method == 'POST':
@@ -326,8 +360,8 @@ def register():
                     VALUES (%s, %s, %s)
                 ''', (user_id, last_period_start, last_period_end))
                 cur.execute('''
-                    INSERT INTO cycles (user_id, start_date, end_date)
-                    VALUES (%s, %s, %s)
+                    INSERT INTO cycles (user_id, start_date, end_date, cycle_length)
+                    VALUES (%s, %s, %s, 28)
                 ''', (user_id, last_period_start, last_period_end))
             else:
                 cur.execute('INSERT INTO profiles (user_id) VALUES (%s)', (user_id,))
@@ -336,7 +370,6 @@ def register():
         return redirect(url_for('login'))
     return render_template('register.html', error=None)
 
-# ---------- FORGOT PASSWORD ----------
 @app.route('/forgot_password', methods=['GET', 'POST'])
 def forgot_password():
     if request.method == 'POST':
@@ -353,7 +386,7 @@ def forgot_password():
                 ''', (token, expiry, user['id']))
                 conn.commit()
                 reset_link = url_for('reset_password', token=token, _external=True)
-                print(f"🔐 Reset link for {email}: {reset_link}")
+                send_email(email, 'Reset Your CycleCare Password', f'Click the link to reset your password: {reset_link}')
                 conn.close()
                 return render_template('forgot_password.html', message='Password reset link sent to your email.')
             conn.close()
@@ -387,7 +420,7 @@ def reset_password(token):
 
     return render_template('reset_password.html', token=token)
 
-# ---------- API ENDPOINTS ----------
+# ---------- API ----------
 @app.route('/api/user', methods=['GET'])
 def get_user():
     if 'user_id' not in session:
@@ -398,8 +431,22 @@ def get_user():
         user = cur.fetchone()
         cur.execute('SELECT * FROM profiles WHERE user_id = %s', (session['user_id'],))
         profile = cur.fetchone()
+        partner_data = None
+        if user and user.get('partner_email'):
+            cur.execute('SELECT id, name FROM users WHERE email = %s', (user['partner_email'],))
+            partner_user = cur.fetchone()
+            if partner_user:
+                cur.execute('SELECT * FROM profiles WHERE user_id = %s', (partner_user['id'],))
+                partner_profile = cur.fetchone()
+                if partner_profile and partner_profile.get('last_period_start'):
+                    partner_pred = predict_cycle(partner_profile['last_period_start'], partner_profile['avg_cycle_length'])
+                    partner_data = {
+                        'name': partner_user['name'],
+                        'profile': partner_profile,
+                        'prediction': partner_pred
+                    }
     conn.close()
-    return jsonify({'user': user, 'profile': profile})
+    return jsonify({'user': user, 'profile': profile, 'partner_data': partner_data})
 
 @app.route('/api/profile/update', methods=['POST'])
 def update_profile():
@@ -410,6 +457,8 @@ def update_profile():
     avg_period_duration = data.get('avg_period_duration', 5)
     reminder_time = data.get('reminder_time')
     reminder_message = data.get('reminder_message')
+    partner_email = data.get('partner_email')
+    gender = data.get('gender')
     conn = get_db_connection()
     with conn.cursor() as cur:
         cur.execute('''
@@ -420,6 +469,10 @@ def update_profile():
                 reminder_message = %s
             WHERE user_id = %s
         ''', (avg_cycle_length, avg_period_duration, reminder_time, reminder_message, session['user_id']))
+        if partner_email is not None:
+            cur.execute('UPDATE users SET partner_email = %s WHERE id = %s', (partner_email, session['user_id']))
+        if gender:
+            cur.execute('UPDATE users SET gender = %s WHERE id = %s', (gender, session['user_id']))
         conn.commit()
     conn.close()
     return jsonify({'success': True})
@@ -556,6 +609,31 @@ def get_prediction():
     prediction = predict_cycle(profile['last_period_start'], profile['avg_cycle_length'])
     return jsonify(prediction)
 
+@app.route('/api/stats', methods=['GET'])
+def get_stats():
+    if 'user_id' not in session:
+        return jsonify({'error': 'Unauthorized'}), 401
+    conn = get_db_connection()
+    with conn.cursor() as cur:
+        cur.execute('''
+            SELECT COALESCE(AVG(cycle_length), 0) as avg_cycle_length,
+                   COALESCE(AVG(DATEDIFF(end_date, start_date) + 1), 0) as avg_period_duration
+            FROM cycles
+            WHERE user_id = %s AND cycle_length IS NOT NULL AND end_date IS NOT NULL
+        ''', (session['user_id'],))
+        stats = cur.fetchone()
+        cur.execute('SELECT last_period_start, avg_cycle_length FROM profiles WHERE user_id = %s', (session['user_id'],))
+        profile = cur.fetchone()
+    conn.close()
+    avg_cycle = stats['avg_cycle_length'] if stats['avg_cycle_length'] else 0
+    avg_period = stats['avg_period_duration'] if stats['avg_period_duration'] else 0
+    return jsonify({
+        'avg_cycle_length': round(avg_cycle, 1),
+        'avg_period_duration': round(avg_period, 1),
+        'last_period_start': profile['last_period_start'].strftime('%Y-%m-%d') if profile and profile['last_period_start'] else None,
+        'avg_cycle_length_profile': profile['avg_cycle_length'] if profile else 28
+    })
+
 @app.route('/api/educational', methods=['GET'])
 def get_educational():
     category = request.args.get('category', 'all')
@@ -598,40 +676,112 @@ def get_actions():
 
 @app.route('/api/learn', methods=['GET'])
 def get_learn_content():
-    content = {
-        'sections': [
-            {
-                'title': '🩸 Understanding Your Menstrual Cycle',
-                'content': 'Your menstrual cycle is the monthly series of changes a woman\'s body goes through in preparation for pregnancy. The average cycle is 28 days, but it can range from 21 to 35 days. The cycle is divided into four phases:\n\n• Menstruation (Days 1-5): Your period – the lining of your uterus comes out as blood.\n• Follicular Phase (Days 6-13): Your body prepares an egg to be released. You might feel more energetic.\n• Ovulation (Day 14): Your ovary releases an egg. This is when you can get pregnant.\n• Luteal Phase (Days 15-28): Your body prepares for pregnancy. If no pregnancy happens, you get your period.'
-            },
-            {
-                'title': '📅 How to Calculate Safe Days (Family Planning)',
-                'content': 'To find your safe days, you need to track your cycle length for at least 6 months.\n\n1. Find your shortest cycle length and subtract 18. This gives you the first fertile day.\n2. Find your longest cycle length and subtract 11. This gives you the last fertile day.\n3. Your fertile window is between these two dates.\n\nExample: If your shortest cycle is 26 days and longest is 30 days:\n• First fertile day: 26 - 18 = Day 8\n• Last fertile day: 30 - 11 = Day 19\n• Your fertile window is Days 8-19 of your cycle.\n\nAvoid unprotected sex during this window if you\'re not planning to conceive.'
-            },
-            {
-                'title': '🥚 Ovulation – When and How to Track',
-                'content': 'Ovulation is the release of a mature egg from the ovary. It usually occurs around Day 14 of a 28-day cycle. You can track ovulation using these methods:\n\n1. Calendar Method: Ovulation = Next Period - 14 days\n2. Cervical Mucus: Around ovulation, mucus becomes clear, slippery, and stretchy (like egg whites).\n3. Ovulation Predictor Kits (OPKs): These detect the LH surge that happens 24-36 hours before ovulation.\n4. Basal Body Temperature (BBT): A slight temperature rise (0.2°C) occurs after ovulation.\n\nTracking ovulation helps with both planning pregnancy and avoiding it.'
-            },
-            {
-                'title': '🥗 Nutrition and Lifestyle for Hormonal Balance',
-                'content': 'A balanced lifestyle supports healthy hormones:\n\n• Eat a diet rich in fruits, vegetables, whole grains, and healthy fats (avocado, nuts, olive oil).\n• Avoid excessive caffeine and sugar – they can worsen PMS symptoms.\n• Exercise regularly – even 30 minutes of walking daily helps.\n• Prioritize sleep – aim for 7-9 hours per night.\n• Manage stress – try meditation, journaling, or talking to a friend.\n• Stay hydrated – drink at least 8 glasses of water per day.\n• Consider supplements like magnesium, zinc, and vitamin B6 (consult a doctor first).'
-            },
-            {
-                'title': '❤️ Emotional Changes During Your Cycle',
-                'content': 'Hormonal changes can affect your mood throughout your cycle:\n\n• Menstrual Phase (Days 1-5): Lower energy, need for rest, more emotional sensitivity.\n• Follicular Phase (Days 6-13): Higher energy, optimism, creativity.\n• Ovulation (Day 14): Peak confidence, social energy, feeling attractive.\n• Luteal Phase (Days 15-28): PMS symptoms – irritability, anxiety, food cravings, fatigue.\n\nUnderstanding these patterns can help you plan your activities and practice self-care during each phase.'
-            },
-            {
-                'title': '🏥 When to See a Doctor',
-                'content': 'You should consult a healthcare provider if you experience:\n\n• Periods that are very heavy (soaking a pad every 1-2 hours)\n• Periods that last more than 7 days\n• Severe pain that interferes with daily activities\n• Irregular cycles (cycles shorter than 21 days or longer than 35 days)\n• No period for 3 months (and you\'re not pregnant)\n• Bleeding between periods\n• PMS symptoms that are severe and affect your daily life\n\nEarly detection and treatment of these issues can improve your quality of life.'
-            }
+    conn = get_db_connection()
+    with conn.cursor() as cur:
+        cur.execute('SELECT * FROM educational_content ORDER BY created_at DESC')
+        articles = cur.fetchall()
+    conn.close()
+    sections = []
+    for art in articles:
+        sections.append({
+            'title': art['title'],
+            'content': art['content']
+        })
+    if not sections:
+        sections = [
+            {'title': '🩸 Understanding Your Menstrual Cycle', 'content': 'Your menstrual cycle is the monthly series of changes...'},
+            {'title': '📅 How to Calculate Safe Days', 'content': 'To find your safe days, track your cycle length...'},
+            {'title': '🥚 Ovulation – When and How to Track', 'content': 'Ovulation occurs about 14 days before your next period...'},
+            {'title': '🥗 Nutrition and Lifestyle for Hormonal Balance', 'content': 'A balanced lifestyle supports healthy hormones...'},
+            {'title': '❤️ Emotional Changes During Your Cycle', 'content': 'Hormonal changes can affect your mood...'},
+            {'title': '🏥 When to See a Doctor', 'content': 'You should consult a healthcare provider if you experience...'}
         ]
-    }
-    return jsonify(content)
+    return jsonify({'sections': sections})
 
-# ================================================================
-# CONCEIVE PAGE ENDPOINTS
-# ================================================================
+# ---------- MESSAGES ----------
+@app.route('/api/messages', methods=['GET'])
+def get_messages():
+    if 'user_id' not in session:
+        return jsonify({'error': 'Unauthorized'}), 401
+    conn = get_db_connection()
+    with conn.cursor() as cur:
+        cur.execute('SELECT email FROM users WHERE id = %s', (session['user_id'],))
+        user = cur.fetchone()
+        email = user['email']
+        cur.execute('''
+            SELECT m.*, u.name as from_name 
+            FROM messages m
+            LEFT JOIN users u ON m.from_user_id = u.id
+            WHERE m.to_user_email = %s OR m.from_user_id = %s
+            ORDER BY m.created_at DESC
+        ''', (email, session['user_id']))
+        messages = cur.fetchall()
+    conn.close()
+    for msg in messages:
+        msg['is_read'] = bool(msg['is_read'])
+    return jsonify({'messages': messages})
 
+@app.route('/api/messages/send', methods=['POST'])
+def send_message():
+    if 'user_id' not in session:
+        return jsonify({'error': 'Unauthorized'}), 401
+    data = request.get_json()
+    to_email = data.get('to_email')
+    subject = data.get('subject', 'Cycle Update')
+    message = data.get('message', '')
+    if not to_email:
+        return jsonify({'error': 'Recipient email required'}), 400
+    conn = get_db_connection()
+    with conn.cursor() as cur:
+        cur.execute('SELECT id FROM users WHERE email = %s', (to_email,))
+        if not cur.fetchone():
+            conn.close()
+            return jsonify({'error': 'Recipient not found'}), 404
+        cur.execute('''
+            INSERT INTO messages (from_user_id, to_user_email, subject, message)
+            VALUES (%s, %s, %s, %s)
+        ''', (session['user_id'], to_email, subject, message))
+        conn.commit()
+    conn.close()
+    send_email(to_email, f'CycleCare – {subject}', message)
+    return jsonify({'success': True})
+
+@app.route('/api/messages/<int:msg_id>/read', methods=['POST'])
+def mark_message_read(msg_id):
+    if 'user_id' not in session:
+        return jsonify({'error': 'Unauthorized'}), 401
+    conn = get_db_connection()
+    with conn.cursor() as cur:
+        cur.execute('UPDATE messages SET is_read = TRUE WHERE id = %s', (msg_id,))
+        conn.commit()
+    conn.close()
+    return jsonify({'success': True})
+
+@app.route('/api/messages/<int:msg_id>/delete', methods=['POST'])
+def delete_message(msg_id):
+    if 'user_id' not in session:
+        return jsonify({'error': 'Unauthorized'}), 401
+    conn = get_db_connection()
+    with conn.cursor() as cur:
+        cur.execute('''
+            SELECT to_user_email, from_user_id FROM messages WHERE id = %s
+        ''', (msg_id,))
+        msg = cur.fetchone()
+        if not msg:
+            conn.close()
+            return jsonify({'error': 'Message not found'}), 404
+        cur.execute('SELECT email FROM users WHERE id = %s', (session['user_id'],))
+        user = cur.fetchone()
+        email = user['email']
+        if msg['to_user_email'] != email and msg['from_user_id'] != session['user_id']:
+            conn.close()
+            return jsonify({'error': 'Not authorized to delete this message'}), 403
+        cur.execute('DELETE FROM messages WHERE id = %s', (msg_id,))
+        conn.commit()
+    conn.close()
+    return jsonify({'success': True})
+
+# ---------- CONCEIVE ENDPOINTS ----------
 @app.route('/api/bbt', methods=['GET'])
 def get_bbt():
     if 'user_id' not in session:
@@ -744,6 +894,7 @@ def add_pregnancy_test():
     conn.close()
     return jsonify({'success': True})
 
+# --- FIXED: methods=['GET'] (not methods(['GET'])) ---
 @app.route('/api/doctor_visits', methods=['GET'])
 def get_doctor_visits():
     if 'user_id' not in session:
@@ -755,7 +906,6 @@ def get_doctor_visits():
     conn.close()
     return jsonify({'doctor_visits': data})
 
-# ---- FIXED: Corrected syntax ----
 @app.route('/api/doctor_visits/add', methods=['POST'])
 def add_doctor_visit():
     if 'user_id' not in session:
@@ -853,6 +1003,49 @@ def export_data():
         as_attachment=True,
         download_name='cyclecare_data.csv'
     )
+
+# ---------- SHARE WITH PARTNER (using messages) ----------
+@app.route('/api/share_with_partner', methods=['POST'])
+def share_with_partner():
+    if 'user_id' not in session:
+        return jsonify({'error': 'Unauthorized'}), 401
+    data = request.get_json()
+    partner_email = data.get('partner_email')
+    message = data.get('message', '')
+    if not partner_email:
+        return jsonify({'error': 'Partner email required'}), 400
+    conn = get_db_connection()
+    with conn.cursor() as cur:
+        cur.execute('SELECT name, email FROM users WHERE id = %s', (session['user_id'],))
+        current_user = cur.fetchone()
+        cur.execute('SELECT id, email FROM users WHERE email = %s', (partner_email,))
+        partner = cur.fetchone()
+        if not partner:
+            conn.close()
+            return jsonify({'error': 'Partner not found'}), 404
+        cur.execute('SELECT * FROM profiles WHERE user_id = %s', (session['user_id'],))
+        profile = cur.fetchone()
+        if not profile or not profile['last_period_start']:
+            conn.close()
+            return jsonify({'error': 'No cycle data to share'}), 400
+        pred = predict_cycle(profile['last_period_start'], profile['avg_cycle_length'])
+        body = f"""Your partner ({current_user['name']}) has shared their cycle information:
+
+Next Period: {pred['next_period']}
+Ovulation Day: {pred['ovulation_day']}
+Fertile Window: {pred['fertile_window_start']} to {pred['fertile_window_end']}
+Current Cycle Day: {pred['cycle_day']}
+
+Message: {message}"""
+        subject = f"Cycle Update from {current_user['name']}"
+        cur.execute('''
+            INSERT INTO messages (from_user_id, to_user_email, subject, message)
+            VALUES (%s, %s, %s, %s)
+        ''', (session['user_id'], partner_email, subject, body))
+        conn.commit()
+    conn.close()
+    send_email(partner_email, f'CycleCare – {subject}', body)
+    return jsonify({'success': True})
 
 if __name__ == '__main__':
     app.run(debug=True, port=5000)

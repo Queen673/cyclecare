@@ -8,68 +8,86 @@
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css" />
   <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}" />
   <style>
-    .period-fields {
-      display: none;
-      margin-top: 8px;
-      padding: 12px 16px;
-      background: #1A0A1A;
-      border-radius: 12px;
-      border: 1px solid #4A1A6B;
-    }
-    .period-fields.show {
-      display: block;
-    }
-    .period-fields label {
-      margin-top: 8px;
-    }
+    .period-fields { display: none; margin-top:8px; padding:12px 16px; background:#1A0A1A; border-radius:12px; border:1px solid #4A1A6B; }
+    .period-fields.show { display: block; }
+    .period-fields label { margin-top:8px; }
   </style>
 </head>
 <body>
   <div class="fullscreen">
     <div class="login-container">
-      <h1><i class="fas fa-droplet"></i> CycleCare</h1>
-      <div class="subtitle">Create your account</div>
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <h1><i class="fas fa-droplet"></i> <span data-i18n="app_name">CycleCare</span></h1>
+        <div class="lang-switcher" style="margin-bottom:8px;">
+          <button class="lang-btn active" data-lang="en">EN</button>
+          <button class="lang-btn" data-lang="fr">FR</button>
+        </div>
+      </div>
+      <div class="subtitle" data-i18n="register_subtitle">Create your account</div>
       {% if error %}<div class="error">{{ error }}</div>{% endif %}
       <form method="POST" action="{{ url_for('register') }}">
-        <label for="name">Full Name</label>
-        <input type="text" id="name" name="name" placeholder="Your full name" required />
-
-        <label for="email">Email</label>
-        <input type="email" id="email" name="email" placeholder="your@email.com" required />
-
-        <label for="phone">Phone Number</label>
-        <input type="text" id="phone" name="phone" placeholder="+237 6XX XX XX XX" required />
-
-        <label for="password">Password</label>
-        <input type="password" id="password" name="password" placeholder="At least 4 characters" required />
-
-        <label for="gender">Gender</label>
+        <label for="name" data-i18n="full_name">Full Name</label>
+        <input type="text" id="name" name="name" placeholder="Your full name" required data-i18n-placeholder="full_name_placeholder" />
+        <label for="email" data-i18n="email">Email</label>
+        <input type="email" id="email" name="email" placeholder="your@email.com" required data-i18n-placeholder="email_placeholder" />
+        <label for="phone" data-i18n="phone">Phone Number</label>
+        <input type="text" id="phone" name="phone" placeholder="+237 6XX XX XX XX" required data-i18n-placeholder="phone_placeholder" />
+        <label for="password" data-i18n="password">Password</label>
+        <input type="password" id="password" name="password" placeholder="At least 4 characters" required data-i18n-placeholder="password_placeholder" />
+        <label for="gender" data-i18n="gender">Gender</label>
         <select id="gender" name="gender" required onchange="togglePeriodFields()">
-          <option value="female">Female</option>
-          <option value="male">Male</option>
+          <option value="female" data-i18n="female">Female</option>
+          <option value="male" data-i18n="male">Male</option>
         </select>
-
         <div id="periodFields" class="period-fields">
-          <p style="color: #B388D4; font-size: 13px; margin-bottom: 8px;">
-            <i class="fas fa-info-circle" style="color: #D4AF37;"></i>
+          <p style="color:#B388D4; font-size:13px; margin-bottom:8px;" data-i18n="period_history_hint">
+            <i class="fas fa-info-circle" style="color:#D4AF37;"></i>
             Please provide your last period dates to get accurate predictions.
           </p>
-          <label for="last_period_start">Last Period Start Date</label>
+          <label for="last_period_start" data-i18n="last_period_start">Last Period Start Date</label>
           <input type="date" id="last_period_start" name="last_period_start" />
-
-          <label for="last_period_end">Last Period End Date (optional)</label>
+          <label for="last_period_end" data-i18n="last_period_end">Last Period End Date (optional)</label>
           <input type="date" id="last_period_end" name="last_period_end" />
         </div>
-
-        <button type="submit" class="btn-login">Sign Up</button>
+        <button type="submit" class="btn-login" data-i18n="sign_up">Sign Up</button>
       </form>
       <div style="margin-top:16px; text-align:center; color:#B388D4; font-size:14px;">
-        Already have an account? <a href="{{ url_for('login') }}" style="color:#D4AF37; text-decoration:none; font-weight:600;">Login here</a>
+        <span data-i18n="have_account">Already have an account?</span>
+        <a href="{{ url_for('login') }}" style="color:#D4AF37; text-decoration:none; font-weight:600;" data-i18n="login_here">Login here</a>
       </div>
     </div>
   </div>
 
   <script>
+    const langBtns = document.querySelectorAll('.lang-btn');
+    async function loadTranslations(lang) {
+      try {
+        const res = await fetch(`/static/i18n/${lang}.json`);
+        const translations = await res.json();
+        applyTranslations(translations);
+        localStorage.setItem('lang', lang);
+        langBtns.forEach(b => b.classList.remove('active'));
+        document.querySelector(`.lang-btn[data-lang="${lang}"]`).classList.add('active');
+      } catch(e) { console.warn('Translation load failed'); }
+    }
+    function applyTranslations(translations) {
+      document.querySelectorAll('[data-i18n]').forEach(el => {
+        const key = el.dataset.i18n;
+        if (translations[key]) el.textContent = translations[key];
+      });
+      document.querySelectorAll('[data-i18n-placeholder]').forEach(el => {
+        const key = el.dataset.i18nPlaceholder;
+        if (translations[key]) el.placeholder = translations[key];
+      });
+    }
+    langBtns.forEach(btn => {
+      btn.addEventListener('click', function() {
+        loadTranslations(this.dataset.lang);
+      });
+    });
+    const savedLang = localStorage.getItem('lang') || 'en';
+    loadTranslations(savedLang);
+
     function togglePeriodFields() {
       const gender = document.getElementById('gender').value;
       const periodFields = document.getElementById('periodFields');
@@ -81,7 +99,6 @@
         document.getElementById('last_period_start').required = false;
       }
     }
-    // Trigger on load
     document.addEventListener('DOMContentLoaded', togglePeriodFields);
   </script>
 </body>
